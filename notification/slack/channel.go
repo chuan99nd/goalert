@@ -365,55 +365,141 @@ func alertLink(ctx context.Context, id int, summary string) string {
 }
 
 const (
-	alertResponseBlockID = "block_alert_response"
-	alertCloseActionID   = "action_alert_close"
-	alertAckActionID     = "action_alert_ack"
-	linkActActionID      = "action_link_account"
+	alertResponseBlockID  = "block_alert_response"
+	alertCloseActionID    = "action_alert_close"
+	alertAckActionID      = "action_alert_ack"
+	alertEscalateActionID = "action_alert_escalate"
+	linkActActionID       = "action_link_account"
 )
 
-// alertMsgOption will return the slack.MsgOption for an alert-type message (e.g., notification or status update).
+// alertBlockInfo carries the rich context used to render an alertmanager-style
+// Slack message. ServiceName, Details, and Meta are optional.
+type alertBlockInfo struct {
+	CallbackID  string
+	AlertID     int
+	Summary     string
+	Details     string
+	ServiceName string
+	LogEntry    string
+	State       notification.AlertState
+	Meta        map[string]string
+}
+
+// alertMsgOption returns the slack.MsgOption for an alert-type message.
+// The legacy positional signature is preserved for callers that don't have
+// extra context (status updates).
 func alertMsgOption(ctx context.Context, callbackID string, id int, summary, logEntry string, state notification.AlertState) slack.MsgOption {
+	return alertMsgOptionRich(ctx, alertBlockInfo{
+		CallbackID: callbackID,
+		AlertID:    id,
+		Summary:    summary,
+		LogEntry:   logEntry,
+		State:      state,
+	})
+}
+
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max-1] + "\u2026"
+}
+
+func alertMsgOptionRich(ctx context.Context, info alertBlockInfo) slack.MsgOption {
+	cfg := config.FromContext(ctx)
+
+	// Header / title
+	var stateLabel string
+	var color string
+	switch info.State {
+	case notification.AlertStateAcknowledged:
+		stateLabel = "\U0001F7E1 ACKNOWLEDGED"
+		color = colorAcked
+	case notification.AlertStateClosed:
+		stateLabel = "\u2705 CLOSED"
+		color = colorClosed
+	default:
+		stateLabel = "\U0001F534 FIRING"
+		color = colorUnacked
+	}
+
+	headerText := fmt.Sprintf("*%s* \u2014 %s", stateLabel, alertLink(ctx, info.AlertID, info.Summary))
 	blocks := []slack.Block{
 		slack.NewSectionBlock(
-			slack.NewTextBlockObject("mrkdwn", alertLink(ctx, id, summary), false, false), nil, nil),
+			slack.NewTextBlockObject("mrkdwn", headerText, false, false), nil, nil),
 	}
 
-	var color string
-	var actions []slack.Block
-	switch state {
+	// Service / Source / Started fields
+	var fields []*slack.TextBlockObject
+	if info.ServiceName != "" {
+		fields = append(fields, slack.NewTextBlockObject("mrkdwn", "*Service*\n"+slackutilsx.EscapeMessage(info.ServiceName), false, false))
+	}
+	if src := info.Meta["source"]; src != "" {
+		fields = append(fields, slack.NewTextBlockObject("mrkdwn", "*Source*\n"+slackutilsx.EscapeMessage(src), false, false))
+	}
+	if sev := info.Meta["severity"]; sev != "" {
+		fields = append(fields, slack.NewTextBlockObject("mrkdwn", "*Severity*\n"+slackutilsx.EscapeMessage(sev), false, false))
+	}
+	fields = append(fields, slack.NewTextBlockObject("mrkdwn", "*Started*\n<!date^"+fmt.Sprintf("%d", time.Now().Unix())+"^{date_short_pretty} {time}|just now>", false, false))
+
+	// Slack allows up to 10 fields per section block.
+	if len(fields) > 10 {
+		fields = fields[:10]
+	}
+	blocks = append(blocks, slack.NewSectionBlock(nil, fields, nil))
+
+	// Details (truncated)
+	if d := strings.TrimSpace(info.Details); d != "" {
+		blocks = append(blocks, slack.NewSectionBlock(
+			slack.NewTextBlockObject("mrkdwn", "*Details*\n```"+truncate(slackutilsx.EscapeMessage(d), 2500)+"```", false, false),
+			nil, nil))
+	}
+
+	// Optional runbook
+	if rb := info.Meta["runbook_url"]; rb != "" {
+		blocks = append(blocks, slack.NewContextBlock("",
+			slack.NewTextBlockObject("mrkdwn", ":book: <"+rb+"|Runbook>", false, false)))
+	}
+
+	// Log entry (last status message)
+	if info.LogEntry != "" {
+		blocks = append(blocks, slack.NewContextBlock("",
+			slack.NewTextBlockObject("plain_text", info.LogEntry, false, false)))
+	}
+
+	// Action buttons
+	var actionBtns []slack.BlockElement
+	switch info.State {
 	case notification.AlertStateAcknowledged:
-		color = colorAcked
-		actions = []slack.Block{
-			slack.NewDividerBlock(),
-			slack.NewActionBlock(alertResponseBlockID,
-				slack.NewButtonBlockElement(alertCloseActionID, callbackID, slack.NewTextBlockObject("plain_text", "Close", false, false)),
-			),
+		actionBtns = []slack.BlockElement{
+			slack.NewButtonBlockElement(alertCloseActionID, info.CallbackID,
+				slack.NewTextBlockObject("plain_text", "Close", false, false)),
+			slack.NewButtonBlockElement(alertEscalateActionID, info.CallbackID,
+				slack.NewTextBlockObject("plain_text", "Escalate", false, false)),
 		}
 	case notification.AlertStateUnacknowledged:
-		color = colorUnacked
-		actions = []slack.Block{
-			slack.NewDividerBlock(),
-			slack.NewActionBlock(alertResponseBlockID,
-				slack.NewButtonBlockElement(alertAckActionID, callbackID, slack.NewTextBlockObject("plain_text", "Acknowledge", false, false)),
-				slack.NewButtonBlockElement(alertCloseActionID, callbackID, slack.NewTextBlockObject("plain_text", "Close", false, false)),
-			),
+		ackBtn := slack.NewButtonBlockElement(alertAckActionID, info.CallbackID,
+			slack.NewTextBlockObject("plain_text", "Acknowledge", false, false))
+		ackBtn.Style = slack.StylePrimary
+		closeBtn := slack.NewButtonBlockElement(alertCloseActionID, info.CallbackID,
+			slack.NewTextBlockObject("plain_text", "Close", false, false))
+		closeBtn.Style = slack.StyleDanger
+		actionBtns = []slack.BlockElement{
+			ackBtn,
+			closeBtn,
+			slack.NewButtonBlockElement(alertEscalateActionID, info.CallbackID,
+				slack.NewTextBlockObject("plain_text", "Escalate", false, false)),
 		}
-	case notification.AlertStateClosed:
-		color = colorClosed
 	}
-
-	blocks = append(blocks,
-		slack.NewContextBlock("", slack.NewTextBlockObject("plain_text", logEntry, false, false)),
-	)
-	cfg := config.FromContext(ctx)
-	if len(actions) > 0 && cfg.Slack.InteractiveMessages {
-		blocks = append(blocks, actions...)
+	if len(actionBtns) > 0 && cfg.Slack.InteractiveMessages {
+		blocks = append(blocks, slack.NewDividerBlock())
+		blocks = append(blocks, slack.NewActionBlock(alertResponseBlockID, actionBtns...))
 	}
 
 	return slack.MsgOptionAttachments(
 		slack.Attachment{
 			Color:    color,
-			Fallback: fmt.Sprintf("Alert #%d: %s", id, slackutilsx.EscapeMessage(summary)),
+			Fallback: fmt.Sprintf("Alert #%d: %s", info.AlertID, slackutilsx.EscapeMessage(info.Summary)),
 			Blocks:   slack.Blocks{BlockSet: blocks},
 		},
 	)
@@ -440,6 +526,10 @@ func (s *ChannelSender) SendMessage(ctx context.Context, msg notification.Messag
 
 	var opts []slack.MsgOption
 	var isUpdate bool
+	var isFirstAlertPost bool           // tracks whether to record the alert thread on success
+	var resolveThreadReply *alertThread // if non-nil, post a short reply in this thread after the main op
+	var resolveByName string
+	var trackAlertID int
 	channelID := msg.DestArg(FieldSlackChannelID)
 	if msg.DestType() == DestTypeSlackDirectMessage {
 		// DMs are sent to the user ID, not the channel ID.
@@ -465,15 +555,67 @@ func (s *ChannelSender) SendMessage(ctx context.Context, msg notification.Messag
 			break
 		}
 
-		opts = append(opts, alertMsgOption(ctx, t.MsgID(), t.AlertID, t.Summary, "Unacknowledged", notification.AlertStateUnacknowledged))
+		// EP-vs-Service dedup: if this Alert is being sent to a Slack channel that
+		// matches the service's notify-dest channel, skip the EP-action duplicate.
+		// The service-level post (enqueued separately on alert create) is the source
+		// of truth and will create the thread root.
+		if msg.DestType() == DestTypeSlackChannel && t.ServiceID != "" {
+			svcCh, err := s.serviceNotifyChannelArg(ctx, t.ServiceID)
+			if err != nil {
+				log.Log(ctx, fmt.Errorf("slack: service notify dest lookup: %w", err))
+			} else if svcCh != "" && svcCh == channelID {
+				// Already covered (or will be covered) by the service-level post.
+				// Try to thread under it instead, otherwise drop silently.
+				if th, _ := s.lookupAlertThread(ctx, t.AlertID); th != nil && th.ChannelID == channelID {
+					log.Logf(log.WithFields(ctx, log.Fields{"AlertID": t.AlertID, "ChannelID": channelID}),
+						"slack: EP action deduped against service notify dest; threading reply.")
+					opts = append(opts,
+						slack.MsgOptionTS(th.ThreadTS),
+						slack.MsgOptionText("EP escalation: "+alertLink(ctx, t.AlertID, t.Summary), false),
+					)
+					break
+				}
+				log.Logf(log.WithFields(ctx, log.Fields{"AlertID": t.AlertID, "ChannelID": channelID}),
+					"slack: EP action deduped against service notify dest; dropping.")
+				return &notification.SentMessage{State: notification.StateDelivered, StateDetails: "deduped against service notify dest"}, nil
+			}
+		}
+
+		isFirstAlertPost = true
+		trackAlertID = t.AlertID
+		opts = append(opts, alertMsgOptionRich(ctx, alertBlockInfo{
+			CallbackID:  t.MsgID(),
+			AlertID:     t.AlertID,
+			Summary:     t.Summary,
+			Details:     t.Details,
+			ServiceName: t.ServiceName,
+			LogEntry:    "Unacknowledged",
+			State:       notification.AlertStateUnacknowledged,
+			Meta:        t.Meta,
+		}))
 	case notification.AlertStatus:
 		isUpdate = true
 		var ts string
 		channelID, ts = chanTS(channelID, t.OriginalStatus.ProviderMessageID.ExternalID)
 		opts = append(opts,
 			slack.MsgOptionUpdate(ts),
-			alertMsgOption(ctx, t.OriginalStatus.ID, t.AlertID, t.Summary, t.LogEntry, t.NewAlertState),
+			alertMsgOptionRich(ctx, alertBlockInfo{
+				CallbackID: t.OriginalStatus.ID,
+				AlertID:    t.AlertID,
+				Summary:    t.Summary,
+				Details:    t.Details,
+				LogEntry:   t.LogEntry,
+				State:      t.NewAlertState,
+			}),
 		)
+		// On resolve, schedule a short thread reply.
+		if t.NewAlertState == notification.AlertStateClosed {
+			resolveThreadReply = &alertThread{
+				ChannelID: channelID,
+				ThreadTS:  ts,
+			}
+			resolveByName = t.LogEntry
+		}
 	case notification.AlertBundle:
 		opts = append(opts, slack.MsgOptionText(
 			fmt.Sprintf("Service '%s' has %d unacknowledged alerts.\n\n<%s>", slackutilsx.EscapeMessage(t.ServiceName), t.Count, cfg.CallbackURL("/services/"+t.ServiceID+"/alerts")),
@@ -487,11 +629,13 @@ func (s *ChannelSender) SendMessage(ctx context.Context, msg notification.Messag
 	}
 
 	var externalID string
+	var postedTS string
 	err := s.withClient(ctx, func(c *slack.Client) error {
 		msgChan, msgTS, err := c.PostMessageContext(ctx, channelID, opts...)
 		if err != nil {
 			return err
 		}
+		postedTS = msgTS
 		if msgChan != channelID {
 			// DMs have a generated channel ID that we need to store
 			// along with the timestamp that does not match the original
@@ -506,6 +650,43 @@ func (s *ChannelSender) SendMessage(ctx context.Context, msg notification.Messag
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	// Persist alert -> thread mapping for first-time alert posts to a Slack
+	// channel. This enables the Slack-thread contact method (DM-on-thread) to
+	// reply in the alert thread later.
+	if isFirstAlertPost && trackAlertID > 0 && msg.DestType() == DestTypeSlackChannel {
+		teamID, _ := s.TeamID(ctx)
+		if rerr := s.recordAlertThread(ctx, alertThread{
+			AlertID:   trackAlertID,
+			ChannelID: channelID,
+			ThreadTS:  postedTS,
+			TeamID:    teamID,
+		}); rerr != nil {
+			log.Log(log.WithFields(ctx, log.Fields{"AlertID": trackAlertID}),
+				fmt.Errorf("slack: record alert thread: %w", rerr))
+		} else {
+			log.Logf(log.WithFields(ctx, log.Fields{
+				"AlertID":   trackAlertID,
+				"ChannelID": channelID,
+				"ThreadTS":  postedTS,
+			}), "slack: alert thread recorded.")
+		}
+	}
+
+	// Optional: short "Resolved by ..." reply in the alert's thread.
+	if resolveThreadReply != nil && resolveThreadReply.ThreadTS != "" {
+		text := ":white_check_mark: " + resolveByName
+		rerr := s.withClient(ctx, func(c *slack.Client) error {
+			_, _, e := c.PostMessageContext(ctx, resolveThreadReply.ChannelID,
+				slack.MsgOptionTS(resolveThreadReply.ThreadTS),
+				slack.MsgOptionText(text, false),
+			)
+			return e
+		})
+		if rerr != nil {
+			log.Log(ctx, fmt.Errorf("slack: resolve thread reply: %w", rerr))
+		}
 	}
 
 	if isUpdate {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 
+	"github.com/target/goalert/gadb"
+	"github.com/target/goalert/notificationchannel"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/util"
 	"github.com/target/goalert/util/sqlutil"
@@ -13,7 +15,8 @@ import (
 )
 
 type Store struct {
-	db *sql.DB
+	db      *sql.DB
+	ncStore *notificationchannel.Store
 
 	findOne     *sql.Stmt
 	findOneUp   *sql.Stmt
@@ -22,13 +25,18 @@ type Store struct {
 	insert      *sql.Stmt
 	update      *sql.Stmt
 	delete      *sql.Stmt
+
+	setNotifyDest   *sql.Stmt
+	clearNotifyDest *sql.Stmt
 }
 
-func NewStore(ctx context.Context, db *sql.DB) (*Store, error) {
+// NewStore creates a new service Store. ncStore may be nil; in that case
+// SetNotifyDest will return an error.
+func NewStore(ctx context.Context, db *sql.DB, ncStore *notificationchannel.Store) (*Store, error) {
 	prep := &util.Prepare{DB: db, Ctx: ctx}
 	p := prep.P
 
-	s := &Store{db: db}
+	s := &Store{db: db, ncStore: ncStore}
 	s.findOne = p(`
 		SELECT
 			s.id,
@@ -37,11 +45,14 @@ func NewStore(ctx context.Context, db *sql.DB) (*Store, error) {
 			s.escalation_policy_id,
 			e.name,
 			fav	is distinct from null,
-			s.maintenance_expires_at
+			s.maintenance_expires_at,
+			s.notify_dest_channel_id,
+			nc.dest
 		FROM
 			services s
 		JOIN escalation_policies e ON e.id = s.escalation_policy_id
 		LEFT JOIN user_favorites fav ON s.id = fav.tgt_service_id AND fav.user_id = $2
+		LEFT JOIN notification_channels nc ON nc.id = s.notify_dest_channel_id
 		WHERE
 			s.id = $1
 	`)
@@ -63,11 +74,14 @@ func NewStore(ctx context.Context, db *sql.DB) (*Store, error) {
 			s.escalation_policy_id,
 			e.name,
 			fav	is distinct from null,
-			s.maintenance_expires_at
+			s.maintenance_expires_at,
+			s.notify_dest_channel_id,
+			nc.dest
 		FROM
 			services s
 		JOIN escalation_policies e ON e.id = s.escalation_policy_id
 		LEFT JOIN user_favorites fav ON s.id = fav.tgt_service_id AND fav.user_id = $2
+		LEFT JOIN notification_channels nc ON nc.id = s.notify_dest_channel_id
 		WHERE
 			s.id = any($1)
 	`)
@@ -80,19 +94,76 @@ func NewStore(ctx context.Context, db *sql.DB) (*Store, error) {
 			s.escalation_policy_id,
 			e.name,
 			false,
-			s.maintenance_expires_at
+			s.maintenance_expires_at,
+			s.notify_dest_channel_id,
+			nc.dest
 		FROM
-			services s,
-			escalation_policies e
+			services s
+		JOIN escalation_policies e ON e.id = s.escalation_policy_id
+		LEFT JOIN notification_channels nc ON nc.id = s.notify_dest_channel_id
 		WHERE
-			e.id = $1 AND
-			e.id = s.escalation_policy_id
+			e.id = $1
 	`)
 	s.insert = p(`INSERT INTO services (id,name,description,escalation_policy_id) VALUES ($1,$2,$3,$4)`)
 	s.update = p(`UPDATE services SET name = $2, description = $3, escalation_policy_id = $4, maintenance_expires_at = $5 WHERE id = $1`)
 	s.delete = p(`DELETE FROM services WHERE id = any($1)`)
 
+	s.setNotifyDest = p(`UPDATE services SET notify_dest_channel_id = $2 WHERE id = $1`)
+	s.clearNotifyDest = p(`UPDATE services SET notify_dest_channel_id = NULL WHERE id = $1`)
+
 	return s, prep.Err
+}
+
+// SetNotifyDestTx sets (or clears, if dest.Valid is false) the notification destination
+// for the given service. If tx is non-nil the operations run inside that transaction;
+// otherwise a new transaction is created.
+func (s *Store) SetNotifyDestTx(ctx context.Context, tx *sql.Tx, serviceID string, dest gadb.NullDestV1) error {
+	err := permission.LimitCheckAny(ctx, permission.Admin, permission.User)
+	if err != nil {
+		return err
+	}
+	err = validate.UUID("ServiceID", serviceID)
+	if err != nil {
+		return err
+	}
+
+	if !dest.Valid {
+		_, err = wrap(tx, s.clearNotifyDest).ExecContext(ctx, serviceID)
+		return err
+	}
+
+	if s.ncStore == nil {
+		return validate.Many(validate.UUID("ncStore", ""))
+	}
+
+	ownTx := tx == nil
+	if ownTx {
+		tx, err = s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer sqlutil.Rollback(ctx, "service: set notify dest", tx)
+	}
+
+	ncID, err := s.ncStore.MapDestToID(ctx, tx, dest.DestV1)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.Stmt(s.setNotifyDest).ExecContext(ctx, serviceID, ncID)
+	if err != nil {
+		return err
+	}
+
+	if ownTx {
+		return tx.Commit()
+	}
+	return nil
+}
+
+// SetNotifyDest is a convenience wrapper that calls SetNotifyDestTx with a nil transaction.
+func (s *Store) SetNotifyDest(ctx context.Context, serviceID string, dest gadb.NullDestV1) error {
+	return s.SetNotifyDestTx(ctx, nil, serviceID, dest)
 }
 
 func (s *Store) FindOneForUpdate(ctx context.Context, tx *sql.Tx, id string) (*Service, error) {
@@ -248,7 +319,7 @@ func (s *Store) FindOne(ctx context.Context, id string) (*Service, error) {
 
 func scanFrom(s *Service, f func(args ...interface{}) error) error {
 	var maintExpiresAt sql.NullTime
-	err := f(&s.ID, &s.Name, &s.Description, &s.EscalationPolicyID, &s.epName, &s.isUserFavorite, &maintExpiresAt)
+	err := f(&s.ID, &s.Name, &s.Description, &s.EscalationPolicyID, &s.epName, &s.isUserFavorite, &maintExpiresAt, &s.NotifyDestChannelID, &s.NotifyDest)
 	if err != nil {
 		return err
 	}

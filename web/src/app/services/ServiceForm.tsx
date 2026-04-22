@@ -1,19 +1,25 @@
 import React from 'react'
 import Grid from '@mui/material/Grid'
 import TextField from '@mui/material/TextField'
+import Typography from '@mui/material/Typography'
+import FormControlLabel from '@mui/material/FormControlLabel'
+import Switch from '@mui/material/Switch'
 import { EscalationPolicySelect } from '../selection/EscalationPolicySelect'
+import DestinationField from '../selection/DestinationField'
 import { FormContainer, FormField } from '../forms'
 import { useConfigValue } from '../util/RequireConfig'
-import { Label } from '../../schema'
+import { Label, StringMap } from '../../schema'
 import { InputAdornment } from '@mui/material'
 
 const MaxDetailsLength = 6 * 1024 // 6KiB
+const SlackChannelDestType = 'builtin-slack-channel'
 
 export interface Value {
   name: string
   description: string
   escalationPolicyID?: string
   labels: Label[]
+  notifySlackChannelID?: string
 }
 
 interface ServiceFormProps {
@@ -26,11 +32,16 @@ interface ServiceFormProps {
   labelErrorKey?: string
   labelErrorMsg?: string
 
+  notifyDestErrors?: Readonly<Record<string, string>>
+
   onChange: (val: Value) => void
 
   disabled?: boolean
 
   epRequired?: boolean
+
+  /** When true, render the Slack notify destination section. */
+  showNotifyDest?: boolean
 }
 
 export default function ServiceForm(props: ServiceFormProps): JSX.Element {
@@ -41,6 +52,8 @@ export default function ServiceForm(props: ServiceFormProps): JSX.Element {
     epError,
     labelErrorKey,
     labelErrorMsg,
+    notifyDestErrors,
+    showNotifyDest,
     ...containerProps
   } = props
 
@@ -97,6 +110,56 @@ export default function ServiceForm(props: ServiceFormProps): JSX.Element {
             component={EscalationPolicySelect}
           />
         </Grid>
+        {showNotifyDest && (
+          <Grid item xs={12}>
+            <Typography variant='subtitle1' sx={{ mb: 1 }}>
+              Slack Channel Notification
+            </Typography>
+            <Typography
+              variant='caption'
+              color='text.secondary'
+              sx={{ display: 'block', mb: 1 }}
+            >
+              When set, GoAlert will post a formatted alert to this channel
+              whenever an alert is created on this service. Acknowledge / Close
+              / Escalate buttons will be available directly in Slack.
+            </Typography>
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={!!props.value.notifySlackChannelID}
+                  disabled={props.disabled}
+                  onChange={(_, checked) =>
+                    props.onChange({
+                      ...props.value,
+                      notifySlackChannelID: checked ? '' : undefined,
+                    })
+                  }
+                />
+              }
+              label='Enable'
+            />
+            {props.value.notifySlackChannelID !== undefined && (
+              <DestinationField
+                value={
+                  {
+                    slack_channel_id: props.value.notifySlackChannelID,
+                  } as StringMap
+                }
+                destType={SlackChannelDestType}
+                disabled={props.disabled}
+                fieldErrors={notifyDestErrors}
+                onChange={(vals) =>
+                  props.onChange({
+                    ...props.value,
+                    notifySlackChannelID:
+                      (vals as StringMap).slack_channel_id || '',
+                  })
+                }
+              />
+            )}
+          </Grid>
+        )}
         {reqLabels &&
           reqLabels.map((labelName: string, idx: number) => (
             <Grid item xs={12} key={labelName}>

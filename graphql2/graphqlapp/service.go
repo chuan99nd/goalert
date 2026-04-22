@@ -189,6 +189,14 @@ func (s *Service) IsFavorite(ctx context.Context, raw *service.Service) (bool, e
 	return raw.IsUserFavorite(), nil
 }
 
+func (s *Service) NotifyDest(ctx context.Context, raw *service.Service) (*gadb.DestV1, error) {
+	if !raw.NotifyDest.Valid {
+		return nil, nil
+	}
+	d := raw.NotifyDest.DestV1
+	return &d, nil
+}
+
 func (s *Service) OnCallUsers(ctx context.Context, raw *service.Service) ([]oncall.ServiceOnCallUser, error) {
 	return s.OnCallStore.OnCallUsersByService(ctx, raw.ID)
 }
@@ -316,6 +324,19 @@ func (a *Mutation) UpdateService(ctx context.Context, input graphql2.UpdateServi
 	err = a.ServiceStore.UpdateTx(ctx, tx, svc)
 	if err != nil {
 		return false, err
+	}
+
+	if input.NotifyDest != nil {
+		// Empty type means "clear"
+		nd := gadb.NullDestV1{Valid: input.NotifyDest.Type != "", DestV1: *input.NotifyDest}
+		if nd.Valid {
+			if err := (*App)(a).ValidateDestination(ctx, "input.notifyDest", input.NotifyDest); err != nil {
+				return false, err
+			}
+		}
+		if err := a.ServiceStore.SetNotifyDestTx(ctx, tx, svc.ID, nd); err != nil {
+			return false, err
+		}
 	}
 
 	err = tx.Commit()

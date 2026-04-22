@@ -639,6 +639,15 @@ func (s *Store) createOrUpdate(ctx context.Context, a *Alert, meta map[string]st
 		}
 	}
 
+	if isNew && n != nil {
+		// Insert an immediate outgoing alert notification for the service's
+		// notify destination (e.g., service-level Slack channel), if set.
+		err = s.insertServiceNotifyMessageTx(ctx, tx, n.ID, n.ServiceID)
+		if err != nil {
+			return nil, false, fmt.Errorf("insert service notify message: %w", err)
+		}
+	}
+
 	err = tx.Commit()
 	if err != nil {
 		return nil, false, err

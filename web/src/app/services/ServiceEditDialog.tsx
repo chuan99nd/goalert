@@ -12,6 +12,7 @@ interface Value {
   description: string
   escalationPolicyID?: string
   labels: Label[]
+  notifySlackChannelID?: string
 }
 
 const query = gql`
@@ -27,6 +28,10 @@ const query = gql`
       ep: escalationPolicy {
         id
         name
+      }
+      notifyDest {
+        type
+        args
       }
     }
   }
@@ -51,6 +56,11 @@ export default function ServiceEditDialog(props: {
     variables: { id: props.serviceID },
   })
   const [req] = useConfigValue('Services.RequiredLabels') as [string[]]
+  const existingNotifyDest = data?.service?.notifyDest
+  const existingSlackCh =
+    existingNotifyDest && existingNotifyDest.type === 'builtin-slack-channel'
+      ? existingNotifyDest.args?.slack_channel_id || ''
+      : undefined
   const defaultValue = {
     name: data?.service?.name,
     description: data?.service?.description,
@@ -58,6 +68,7 @@ export default function ServiceEditDialog(props: {
     labels: (data?.service?.labels || []).filter((l: Label) =>
       req.includes(l.key),
     ),
+    notifySlackChannelID: existingSlackCh,
   }
   const [value, setValue] = useState<Value>(defaultValue)
 
@@ -74,6 +85,17 @@ export default function ServiceEditDialog(props: {
       errors={errs.remainingLegacyCallback()}
       onClose={props.onClose}
       onSubmit={async () => {
+        const notifyDestPayload =
+          value?.notifySlackChannelID === undefined
+            ? // user disabled the toggle => clear by sending empty type
+              existingSlackCh !== undefined
+              ? { type: '', args: {} }
+              : undefined
+            : {
+                type: 'builtin-slack-channel',
+                args: { slack_channel_id: value.notifySlackChannelID || '' },
+              }
+
         const saveRes = await save(
           {
             input: {
@@ -81,6 +103,9 @@ export default function ServiceEditDialog(props: {
               name: value?.name || '',
               description: value?.description || '',
               escalationPolicyID: value?.escalationPolicyID || '',
+              ...(notifyDestPayload
+                ? { notifyDest: notifyDestPayload }
+                : {}),
             },
           },
           {
@@ -108,6 +133,7 @@ export default function ServiceEditDialog(props: {
       form={
         <ServiceForm
           epRequired
+          showNotifyDest
           nameError={errs.getErrorByField('Name')}
           descError={errs.getErrorByField('Description')}
           epError={errs.getErrorByField('EscalationPolicyID')}

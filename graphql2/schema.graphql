@@ -641,6 +641,12 @@ input UpdateServiceInput {
   description: String
   escalationPolicyID: ID
   maintenanceExpiresAt: ISOTimestamp
+  """
+  Optional notification destination (e.g., a Slack channel). Pass an empty
+  destination value (or omit) to leave unchanged; pass a destination with
+  type="" to clear.
+  """
+  notifyDest: DestinationInput
 }
 
 input UpdateEscalationPolicyInput {
@@ -1103,6 +1109,12 @@ type Service {
   escalationPolicy: EscalationPolicy
   isFavorite: Boolean!
   maintenanceExpiresAt: ISOTimestamp
+
+  """
+  Optional notification destination (e.g., a Slack channel) used to post a
+  formatted message whenever an alert is created on this service.
+  """
+  notifyDest: Destination
 
   onCallUsers: [ServiceOnCallUser!]!
   integrationKeys: [IntegrationKey!]!

@@ -165,8 +165,15 @@ func (app *App) initStores(ctx context.Context) error {
 		return errors.Wrap(err, "init notification rule store")
 	}
 
+	if app.NCStore == nil {
+		app.NCStore, err = notificationchannel.NewStore(ctx, app.db, app.DestRegistry)
+	}
+	if err != nil {
+		return errors.Wrap(err, "init notification channel store")
+	}
+
 	if app.ServiceStore == nil {
-		app.ServiceStore, err = service.NewStore(ctx, app.db)
+		app.ServiceStore, err = service.NewStore(ctx, app.db, app.NCStore)
 	}
 	if err != nil {
 		return errors.Wrap(err, "init service store")
@@ -198,13 +205,6 @@ func (app *App) initStores(ctx context.Context) error {
 	}
 	if err != nil {
 		return errors.Wrap(err, "init rotation store")
-	}
-
-	if app.NCStore == nil {
-		app.NCStore, err = notificationchannel.NewStore(ctx, app.db, app.DestRegistry)
-	}
-	if err != nil {
-		return errors.Wrap(err, "init notification channel store")
 	}
 
 	if app.EscalationStore == nil {

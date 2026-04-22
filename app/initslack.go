@@ -12,6 +12,7 @@ func (app *App) initSlack(ctx context.Context) error {
 		BaseURL:   app.cfg.SlackBaseURL,
 		UserStore: app.UserStore,
 		Client:    app.httpClient,
+		DB:        app.db,
 	})
 	if err != nil {
 		return err

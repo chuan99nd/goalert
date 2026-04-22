@@ -3,6 +3,8 @@ package service
 import (
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/validation/validate"
 )
 
@@ -12,6 +14,13 @@ type Service struct {
 	Description          string
 	EscalationPolicyID   string
 	MaintenanceExpiresAt time.Time
+
+	// NotifyDest is the optional notification destination (e.g., a Slack channel)
+	// where this service will post when alerts are created.
+	NotifyDest gadb.NullDestV1
+	// NotifyDestChannelID is the resolved notification_channels.id for NotifyDest.
+	// Set by the store after upserting the destination.
+	NotifyDestChannelID uuid.NullUUID
 
 	epName         string
 	isUserFavorite bool

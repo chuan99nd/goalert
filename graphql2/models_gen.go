@@ -908,6 +908,10 @@ type UpdateServiceInput struct {
 	Description          *string    `json:"description,omitempty"`
 	EscalationPolicyID   *string    `json:"escalationPolicyID,omitempty"`
 	MaintenanceExpiresAt *time.Time `json:"maintenanceExpiresAt,omitempty"`
+	// Optional notification destination (e.g., a Slack channel). Pass an empty
+	// destination value (or omit) to leave unchanged; pass a destination with
+	// type="" to clear.
+	NotifyDest *gadb.DestV1 `json:"notifyDest,omitempty"`
 }
 
 type UpdateUserCalendarSubscriptionInput struct {

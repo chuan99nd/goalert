@@ -730,6 +730,7 @@ type ComplexityRoot struct {
 		MaintenanceExpiresAt func(childComplexity int) int
 		Name                 func(childComplexity int) int
 		Notices              func(childComplexity int) int
+		NotifyDest           func(childComplexity int) int
 		OnCallUsers          func(childComplexity int) int
 		RecentEvents         func(childComplexity int, input *AlertRecentEventsOptions) int
 	}
@@ -1103,6 +1104,7 @@ type ServiceResolver interface {
 	EscalationPolicy(ctx context.Context, obj *service.Service) (*escalation.Policy, error)
 	IsFavorite(ctx context.Context, obj *service.Service) (bool, error)
 
+	NotifyDest(ctx context.Context, obj *service.Service) (*gadb.DestV1, error)
 	OnCallUsers(ctx context.Context, obj *service.Service) ([]oncall.ServiceOnCallUser, error)
 	IntegrationKeys(ctx context.Context, obj *service.Service) ([]integrationkey.IntegrationKey, error)
 	Labels(ctx context.Context, obj *service.Service) ([]label.Label, error)
@@ -4294,6 +4296,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Service.Notices(childComplexity), true
+	case "Service.notifyDest":
+		if e.complexity.Service.NotifyDest == nil {
+			break
+		}
+
+		return e.complexity.Service.NotifyDest(childComplexity), true
 	case "Service.onCallUsers":
 		if e.complexity.Service.OnCallUsers == nil {
 			break
@@ -6704,6 +6712,8 @@ func (ec *executionContext) fieldContext_Alert_service(_ context.Context, field 
 				return ec.fieldContext_Service_isFavorite(ctx, field)
 			case "maintenanceExpiresAt":
 				return ec.fieldContext_Service_maintenanceExpiresAt(ctx, field)
+			case "notifyDest":
+				return ec.fieldContext_Service_notifyDest(ctx, field)
 			case "onCallUsers":
 				return ec.fieldContext_Service_onCallUsers(ctx, field)
 			case "integrationKeys":
@@ -14336,6 +14346,8 @@ func (ec *executionContext) fieldContext_Mutation_createService(ctx context.Cont
 				return ec.fieldContext_Service_isFavorite(ctx, field)
 			case "maintenanceExpiresAt":
 				return ec.fieldContext_Service_maintenanceExpiresAt(ctx, field)
+			case "notifyDest":
+				return ec.fieldContext_Service_notifyDest(ctx, field)
 			case "onCallUsers":
 				return ec.fieldContext_Service_onCallUsers(ctx, field)
 			case "integrationKeys":
@@ -17426,6 +17438,8 @@ func (ec *executionContext) fieldContext_Query_service(ctx context.Context, fiel
 				return ec.fieldContext_Service_isFavorite(ctx, field)
 			case "maintenanceExpiresAt":
 				return ec.fieldContext_Service_maintenanceExpiresAt(ctx, field)
+			case "notifyDest":
+				return ec.fieldContext_Service_notifyDest(ctx, field)
 			case "onCallUsers":
 				return ec.fieldContext_Service_onCallUsers(ctx, field)
 			case "integrationKeys":
@@ -21611,6 +21625,45 @@ func (ec *executionContext) fieldContext_Service_maintenanceExpiresAt(_ context.
 	return fc, nil
 }
 
+func (ec *executionContext) _Service_notifyDest(ctx context.Context, field graphql.CollectedField, obj *service.Service) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Service_notifyDest,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.Service().NotifyDest(ctx, obj)
+		},
+		nil,
+		ec.marshalODestination2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgadbᚐDestV1,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_Service_notifyDest(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Service",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "type":
+				return ec.fieldContext_Destination_type(ctx, field)
+			case "values":
+				return ec.fieldContext_Destination_values(ctx, field)
+			case "args":
+				return ec.fieldContext_Destination_args(ctx, field)
+			case "displayInfo":
+				return ec.fieldContext_Destination_displayInfo(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type Destination", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Service_onCallUsers(ctx context.Context, field graphql.CollectedField, obj *service.Service) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -21989,6 +22042,8 @@ func (ec *executionContext) fieldContext_ServiceConnection_nodes(_ context.Conte
 				return ec.fieldContext_Service_isFavorite(ctx, field)
 			case "maintenanceExpiresAt":
 				return ec.fieldContext_Service_maintenanceExpiresAt(ctx, field)
+			case "notifyDest":
+				return ec.fieldContext_Service_notifyDest(ctx, field)
 			case "onCallUsers":
 				return ec.fieldContext_Service_onCallUsers(ctx, field)
 			case "integrationKeys":
@@ -30304,7 +30359,7 @@ func (ec *executionContext) unmarshalInputUpdateServiceInput(ctx context.Context
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"id", "name", "description", "escalationPolicyID", "maintenanceExpiresAt"}
+	fieldsInOrder := [...]string{"id", "name", "description", "escalationPolicyID", "maintenanceExpiresAt", "notifyDest"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -30346,6 +30401,13 @@ func (ec *executionContext) unmarshalInputUpdateServiceInput(ctx context.Context
 				return it, err
 			}
 			it.MaintenanceExpiresAt = data
+		case "notifyDest":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("notifyDest"))
+			data, err := ec.unmarshalODestinationInput2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgadbᚐDestV1(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.NotifyDest = data
 		}
 	}
 
@@ -37795,6 +37857,39 @@ func (ec *executionContext) _Service(ctx context.Context, sel ast.SelectionSet, 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "maintenanceExpiresAt":
 			out.Values[i] = ec._Service_maintenanceExpiresAt(ctx, field, obj)
+		case "notifyDest":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Service_notifyDest(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "onCallUsers":
 			field := field
 
@@ -44953,6 +45048,13 @@ func (ec *executionContext) marshalODebugSendSMSInfo2ᚖgithubᚗcomᚋtargetᚋ
 		return graphql.Null
 	}
 	return ec._DebugSendSMSInfo(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalODestination2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgadbᚐDestV1(ctx context.Context, sel ast.SelectionSet, v *gadb.DestV1) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._Destination(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalODestinationInput2githubᚗcomᚋtargetᚋgoalertᚋgadbᚐDestV1(ctx context.Context, v any) (gadb.DestV1, error) {

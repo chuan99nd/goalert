@@ -1079,6 +1079,7 @@ export interface Service {
   maintenanceExpiresAt?: null | ISOTimestamp
   name: string
   notices: Notice[]
+  notifyDest?: null | Destination
   onCallUsers: ServiceOnCallUser[]
   recentEvents: AlertLogEntryConnection
 }
@@ -1372,6 +1373,7 @@ export interface UpdateServiceInput {
   id: string
   maintenanceExpiresAt?: null | ISOTimestamp
   name?: null | string
+  notifyDest?: null | DestinationInput
 }
 
 export interface UpdateUserCalendarSubscriptionInput {
