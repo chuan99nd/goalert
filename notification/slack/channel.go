@@ -575,9 +575,11 @@ func (s *ChannelSender) SendMessage(ctx context.Context, msg notification.Messag
 					)
 					break
 				}
+				// Thread not yet created — service-level post is still in-flight.
+				// Do NOT dedup; let this EP notification go through so the alert
+				// actually appears in the channel.
 				log.Logf(log.WithFields(ctx, log.Fields{"AlertID": t.AlertID, "ChannelID": channelID}),
-					"slack: EP action deduped against service notify dest; dropping.")
-				return &notification.SentMessage{State: notification.StateDelivered, StateDetails: "deduped against service notify dest"}, nil
+					"slack: service notify dest thread not found yet; posting normally.")
 			}
 		}
 
