@@ -1691,8 +1691,8 @@ func (q *Queries) ConnectionInfo(ctx context.Context) ([]ConnectionInfoRow, erro
 }
 
 const contactMethodAdd = `-- name: ContactMethodAdd :exec
-INSERT INTO user_contact_methods(id, name, dest, disabled, user_id, enable_status_updates)
-    VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO user_contact_methods(id, name, dest, disabled, user_id, enable_status_updates, pending)
+    VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type ContactMethodAddParams struct {
@@ -1702,6 +1702,7 @@ type ContactMethodAddParams struct {
 	Disabled            bool
 	UserID              uuid.UUID
 	EnableStatusUpdates bool
+	Pending             bool
 }
 
 func (q *Queries) ContactMethodAdd(ctx context.Context, arg ContactMethodAddParams) error {
@@ -1712,6 +1713,7 @@ func (q *Queries) ContactMethodAdd(ctx context.Context, arg ContactMethodAddPara
 		arg.Disabled,
 		arg.UserID,
 		arg.EnableStatusUpdates,
+		arg.Pending,
 	)
 	return err
 }

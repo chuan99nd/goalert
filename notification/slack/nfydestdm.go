@@ -20,7 +20,7 @@ func (dm *DMSender) TypeInfo(ctx context.Context) (*nfydest.TypeInfo, error) {
 		SupportsAlertNotifications: true,
 		SupportsUserVerification:   true,
 		SupportsStatusUpdates:      true,
-		UserVerificationRequired:   true,
+		UserVerificationRequired:   false,
 		StatusUpdatesRequired:      true,
 		RequiredFields: []nfydest.FieldConfig{{
 			FieldID:         FieldSlackUserID,

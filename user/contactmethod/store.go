@@ -134,6 +134,15 @@ func (s *Store) Create(ctx context.Context, dbtx gadb.DBTX, c *ContactMethod) (*
 		return nil, err
 	}
 
+	// For dest types that don't require user verification, create the CM
+	// as not pending and not disabled so it's immediately active.
+	pending := true
+	info, err := s.reg.TypeInfo(ctx, n.Dest.Type)
+	if err == nil && !info.UserVerificationRequired {
+		pending = false
+		n.Disabled = false
+	}
+
 	err = gadb.New(dbtx).ContactMethodAdd(ctx, gadb.ContactMethodAddParams{
 		ID:                  n.ID,
 		Name:                n.Name,
@@ -141,6 +150,7 @@ func (s *Store) Create(ctx context.Context, dbtx gadb.DBTX, c *ContactMethod) (*
 		Disabled:            n.Disabled,
 		UserID:              uuid.MustParse(n.UserID),
 		EnableStatusUpdates: n.StatusUpdates,
+		Pending:             pending,
 	})
 	if err != nil {
 		return nil, err
