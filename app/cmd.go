@@ -839,6 +839,45 @@ func getConfig(ctx context.Context) (Config, error) {
 	if viper.GetBool("stack-traces") {
 		log.FromContext(ctx).EnableStacks()
 	}
+
+	// Slack overrides from CLI/env. Only populate fields that were explicitly
+	// supplied so we don't silently overwrite values configured via the UI.
+	var slackOv SlackOverrides
+	any := false
+	if viper.IsSet("slack-access-token") {
+		v := viper.GetString("slack-access-token")
+		slackOv.AccessToken = &v
+		any = true
+	}
+	if viper.IsSet("slack-signing-secret") {
+		v := viper.GetString("slack-signing-secret")
+		slackOv.SigningSecret = &v
+		any = true
+	}
+	if viper.IsSet("slack-client-id") {
+		v := viper.GetString("slack-client-id")
+		slackOv.ClientID = &v
+		any = true
+	}
+	if viper.IsSet("slack-client-secret") {
+		v := viper.GetString("slack-client-secret")
+		slackOv.ClientSecret = &v
+		any = true
+	}
+	if viper.IsSet("slack-enable") {
+		v := viper.GetBool("slack-enable")
+		slackOv.Enable = &v
+		any = true
+	}
+	if viper.IsSet("slack-enable-interactive") {
+		v := viper.GetBool("slack-enable-interactive")
+		slackOv.InteractiveMessages = &v
+		any = true
+	}
+	if any {
+		cfg.SlackOverrides = &slackOv
+	}
+
 	return cfg, nil
 }
 
@@ -900,6 +939,18 @@ func init() {
 
 	RootCmd.Flags().String("twilio-base-url", def.TwilioBaseURL, "Override the Twilio API URL.")
 	RootCmd.Flags().String("slack-base-url", def.SlackBaseURL, "Override the Slack base URL.")
+
+	// Slack credentials. These can normally be set via the admin UI but are
+	// also exposed here so they can be provided via env vars
+	// (GOALERT_SLACK_ACCESS_TOKEN, GOALERT_SLACK_SIGNING_SECRET, etc.) or a
+	// config file. When set, the value is written to the config store on
+	// startup, overriding whatever is currently stored in the database.
+	RootCmd.Flags().String("slack-access-token", "", "Slack bot user OAuth access token (xoxb-...). When set, overrides the Slack.AccessToken stored in the database.")
+	RootCmd.Flags().String("slack-signing-secret", "", "Slack signing secret used to verify incoming requests. When set, overrides Slack.SigningSecret in the database.")
+	RootCmd.Flags().String("slack-client-id", "", "Slack OAuth Client ID. When set, overrides Slack.ClientID in the database.")
+	RootCmd.Flags().String("slack-client-secret", "", "Slack OAuth Client Secret. When set, overrides Slack.ClientSecret in the database.")
+	RootCmd.Flags().Bool("slack-enable", false, "Enable Slack integration. When set on the command line / via env, overrides Slack.Enable in the database.")
+	RootCmd.Flags().Bool("slack-enable-interactive", false, "Enable Slack interactive messages (Ack/Close/Escalate buttons). When set, overrides Slack.InteractiveMessages in the database.")
 
 	RootCmd.Flags().String("region-name", def.RegionName, "Name of region for message processing (case sensitive). Only one instance per-region-name will process outgoing messages.")
 

@@ -88,10 +88,8 @@ type postBody struct {
 
 	Alerts []postBodyAlert
 
-	CommonLabels struct {
-		Instance  string
-		AlertName string `json:"alertname"`
-	}
+	GroupLabels  map[string]string
+	CommonLabels map[string]string
 
 	CommonAnnotations struct {
 		Summary string
@@ -99,10 +97,7 @@ type postBody struct {
 	}
 }
 type postBodyAlert struct {
-	Labels struct {
-		AlertName string
-		Instance  string
-	}
+	Labels      map[string]string
 	Annotations struct {
 		Summary string
 		Details string
@@ -110,12 +105,15 @@ type postBodyAlert struct {
 	GeneratorURL string
 }
 
+// label fetches a label by key (returns empty string if not present).
+func (a postBodyAlert) label(k string) string { return a.Labels[k] }
+
 func (a postBodyAlert) Summary() string {
 	if a.Annotations.Summary != "" {
 		return a.Annotations.Summary
 	}
 
-	return a.Labels.AlertName + " " + a.Labels.Instance
+	return strings.TrimSpace(a.label("alertname") + " " + a.label("instance"))
 }
 func (a postBodyAlert) gen() string {
 	if a.GeneratorURL == "" {
@@ -131,44 +129,118 @@ func (a postBodyAlert) Details() string {
 
 	return a.Summary() + a.gen()
 }
+
+// identifyingLabel returns the most specific label that distinguishes this
+// alert from others in the same group (e.g. "pod", "instance", "container").
+// Used to render a compact per-alert line for grouped notifications.
+func (a postBodyAlert) identifyingLabel(common map[string]string) (key, val string) {
+	for _, k := range []string{"pod", "instance", "container", "node", "host", "service", "job"} {
+		if v := a.label(k); v != "" && common[k] != v {
+			return k, v
+		}
+	}
+	// fall back to the first non-common label
+	for k, v := range a.Labels {
+		if common[k] != v {
+			return k, v
+		}
+	}
+	return "", ""
+}
 func (b postBody) Summary() string {
 	if b.CommonAnnotations.Summary != "" {
 		return b.CommonAnnotations.Summary
 	}
-	if b.CommonLabels.AlertName == "" {
-		// different alerts
-		return b.Alerts[0].Summary() + fmt.Sprintf(" and %d others", len(b.Alerts)-1)
+	alertname := b.CommonLabels["alertname"]
+	if alertname == "" {
+		// different alerts grouped together
+		first := b.Alerts[0].Summary()
+		if len(b.Alerts) > 1 {
+			return fmt.Sprintf("%s and %d others", first, len(b.Alerts)-1)
+		}
+		return first
 	}
 
-	// we have a common alert name
-	if b.CommonLabels.Instance != "" {
-		return b.CommonLabels.AlertName + " " + b.CommonLabels.Instance
+	// We have a common alertname. Build a useful summary based on grouping.
+	if ns := b.CommonLabels["namespace"]; ns != "" {
+		if len(b.Alerts) == 1 {
+			if s := b.Alerts[0].Summary(); s != "" {
+				return s
+			}
+		}
+		return fmt.Sprintf("%s in %s (%d alerts)", alertname, ns, len(b.Alerts))
+	}
+	if inst := b.CommonLabels["instance"]; inst != "" {
+		return alertname + " " + inst
 	}
 
-	var instances []string
-	for _, a := range b.Alerts {
-		instances = append(instances, a.Labels.Instance)
+	if len(b.Alerts) == 1 {
+		if s := b.Alerts[0].Summary(); s != "" {
+			return s
+		}
 	}
-
-	return b.CommonLabels.AlertName + " " + strings.Join(instances, ",")
+	return fmt.Sprintf("%s (%d alerts)", alertname, len(b.Alerts))
 }
 
-func (b postBody) Details(payload string) string {
+// Details builds a human-readable, markdown-formatted body. The raw JSON
+// payload is intentionally NOT included — it bloats the alert and is hard
+// to read in destinations like Slack. Visit Alertmanager (linked at top)
+// for full context.
+func (b postBody) Details() string {
 	var s strings.Builder
+
 	if b.ExternalURL != "" {
 		fmt.Fprintf(&s, "[Prometheus Alertmanager UI](%s)\n\n", b.ExternalURL)
 	}
+
 	if b.CommonAnnotations.Details != "" {
 		s.WriteString(b.CommonAnnotations.Details + "\n\n")
-	} else {
+	}
+
+	// Per-alert lines. For grouped alerts we render as a bullet list using the
+	// most identifying label so each row is easy to scan.
+	if len(b.Alerts) > 1 {
+		fmt.Fprintf(&s, "*%d alerts firing*", len(b.Alerts))
+		// add common label context
+		var ctxBits []string
+		for _, k := range []string{"alertname", "namespace", "service", "severity"} {
+			if v := b.CommonLabels[k]; v != "" {
+				ctxBits = append(ctxBits, fmt.Sprintf("%s=`%s`", k, v))
+			}
+		}
+		if len(ctxBits) > 0 {
+			fmt.Fprintf(&s, " — %s", strings.Join(ctxBits, ", "))
+		}
+		s.WriteString("\n\n")
 		for _, a := range b.Alerts {
-			s.WriteString(a.Details() + "\n\n")
+			k, v := a.identifyingLabel(b.CommonLabels)
+			line := a.Annotations.Summary
+			if line == "" {
+				if k != "" {
+					line = fmt.Sprintf("%s=%s", k, v)
+				} else {
+					line = a.Summary()
+				}
+			}
+			if a.GeneratorURL != "" {
+				fmt.Fprintf(&s, "- %s [view](%s)\n", line, a.GeneratorURL)
+			} else {
+				fmt.Fprintf(&s, "- %s\n", line)
+			}
+		}
+	} else if len(b.Alerts) == 1 {
+		a := b.Alerts[0]
+		if a.Annotations.Details != "" {
+			s.WriteString(a.Annotations.Details)
+			if a.GeneratorURL != "" {
+				fmt.Fprintf(&s, "\n\n[view](%s)", a.GeneratorURL)
+			}
+		} else if a.GeneratorURL != "" {
+			fmt.Fprintf(&s, "[view](%s)", a.GeneratorURL)
 		}
 	}
-	if payload != "" {
-		fmt.Fprintf(&s, "## Payload\n\n```json\n%s\n```\n", payload)
-	}
-	return s.String()
+
+	return strings.TrimSpace(s.String())
 }
 
 func clientError(w http.ResponseWriter, code int, err error) bool {
@@ -219,11 +291,12 @@ func PrometheusAlertmanagerEventsAPI(aDB *alert.Store, intDB *integrationkey.Sto
 		if err == nil {
 			data = buf.Bytes()
 		}
+		_ = data // raw payload no longer embedded in details (kept around to preserve JSON validation above).
 
 		summary := validate.SanitizeText(body.Summary(), alert.MaxSummaryLength)
 		msg := &alert.Alert{
 			Summary:   summary,
-			Details:   validate.SanitizeText(body.Details(string(data)), alert.MaxDetailsLength),
+			Details:   validate.SanitizeText(body.Details(), alert.MaxDetailsLength),
 			Status:    status,
 			Source:    alert.SourcePrometheusAlertmanager,
 			ServiceID: serviceID,

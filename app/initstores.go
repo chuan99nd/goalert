@@ -72,6 +72,36 @@ func (app *App) initStores(ctx context.Context) error {
 		}
 	}
 
+	if app.cfg.SlackOverrides != nil {
+		ov := app.cfg.SlackOverrides
+		permission.SudoContext(ctx, func(ctx context.Context) {
+			err = app.ConfigStore.UpdateConfig(ctx, func(c config.Config) (config.Config, error) {
+				if ov.Enable != nil {
+					c.Slack.Enable = *ov.Enable
+				}
+				if ov.InteractiveMessages != nil {
+					c.Slack.InteractiveMessages = *ov.InteractiveMessages
+				}
+				if ov.ClientID != nil {
+					c.Slack.ClientID = *ov.ClientID
+				}
+				if ov.ClientSecret != nil {
+					c.Slack.ClientSecret = *ov.ClientSecret
+				}
+				if ov.AccessToken != nil {
+					c.Slack.AccessToken = *ov.AccessToken
+				}
+				if ov.SigningSecret != nil {
+					c.Slack.SigningSecret = *ov.SigningSecret
+				}
+				return c, nil
+			})
+		})
+		if err != nil {
+			return errors.Wrap(err, "apply slack overrides")
+		}
+	}
+
 	if app.NonceStore == nil {
 		app.NonceStore, err = nonce.NewStore(ctx, app.cfg.LegacyLogger, app.db)
 	}

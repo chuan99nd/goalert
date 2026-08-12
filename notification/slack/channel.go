@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -405,6 +406,47 @@ func truncate(s string, max int) string {
 	return s[:max-1] + "\u2026"
 }
 
+// markdownLinkRE matches markdown-style links: [text](url)
+var markdownLinkRE = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
+
+// markdownToSlackMrkdwn converts a small subset of common markdown into Slack
+// mrkdwn so alert details render natively (clickable links, headings as bold)
+// rather than as escaped text inside a code block.
+func markdownToSlackMrkdwn(s string) string {
+	// Strip any embedded `## Payload\n```json ... ``` blob to keep messages clean.
+	if i := strings.Index(s, "## Payload"); i != -1 {
+		s = strings.TrimRight(s[:i], "\n ")
+	}
+	// Convert markdown links to slack mrkdwn links: <url|text>
+	s = markdownLinkRE.ReplaceAllStringFunc(s, func(m string) string {
+		sub := markdownLinkRE.FindStringSubmatch(m)
+		if len(sub) != 3 {
+			return m
+		}
+		text := strings.TrimSpace(sub[1])
+		link := strings.TrimSpace(sub[2])
+		// Slack mrkdwn link syntax: <url|text>. Pipes/angles inside text break it.
+		text = strings.NewReplacer("|", "/", "<", "(", ">", ")").Replace(text)
+		return fmt.Sprintf("<%s|%s>", link, text)
+	})
+	// Promote markdown headings (## Heading) to bold lines.
+	var out strings.Builder
+	for _, line := range strings.Split(s, "\n") {
+		t := strings.TrimLeft(line, " ")
+		switch {
+		case strings.HasPrefix(t, "### "):
+			out.WriteString("*" + strings.TrimSpace(strings.TrimPrefix(t, "### ")) + "*\n")
+		case strings.HasPrefix(t, "## "):
+			out.WriteString("*" + strings.TrimSpace(strings.TrimPrefix(t, "## ")) + "*\n")
+		case strings.HasPrefix(t, "# "):
+			out.WriteString("*" + strings.TrimSpace(strings.TrimPrefix(t, "# ")) + "*\n")
+		default:
+			out.WriteString(line + "\n")
+		}
+	}
+	return strings.TrimRight(out.String(), "\n")
+}
+
 func alertMsgOptionRich(ctx context.Context, info alertBlockInfo) slack.MsgOption {
 	cfg := config.FromContext(ctx)
 
@@ -448,10 +490,13 @@ func alertMsgOptionRich(ctx context.Context, info alertBlockInfo) slack.MsgOptio
 	}
 	blocks = append(blocks, slack.NewSectionBlock(nil, fields, nil))
 
-	// Details (truncated)
+	// Details (rendered as native Slack mrkdwn so links/lists work).
 	if d := strings.TrimSpace(info.Details); d != "" {
+		body := markdownToSlackMrkdwn(d)
+		// Slack section text is capped at 3000 chars.
+		body = truncate(body, 2900)
 		blocks = append(blocks, slack.NewSectionBlock(
-			slack.NewTextBlockObject("mrkdwn", "*Details*\n```"+truncate(slackutilsx.EscapeMessage(d), 2500)+"```", false, false),
+			slack.NewTextBlockObject("mrkdwn", body, false, false),
 			nil, nil))
 	}
 

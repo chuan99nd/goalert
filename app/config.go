@@ -80,6 +80,23 @@ type Config struct {
 	// if specified before the engine is started.
 	InitialConfig *config.Config
 
+	// SlackOverrides, if non-nil, contains Slack settings sourced from CLI
+	// flags or environment variables that should be merged into the config
+	// store on startup. Only fields explicitly set (i.e. non-nil) are applied.
+	SlackOverrides *SlackOverrides
+
 	// SWO should be set to operate in switchover mode.
 	SWO *swo.Manager
+}
+
+// SlackOverrides holds Slack credential / feature-flag overrides supplied at
+// process startup (CLI / env). Each field is a pointer so callers can express
+// "leave the existing value alone" by leaving the field nil.
+type SlackOverrides struct {
+	Enable              *bool
+	InteractiveMessages *bool
+	ClientID            *string
+	ClientSecret        *string
+	AccessToken         *string
+	SigningSecret       *string
 }

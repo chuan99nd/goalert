@@ -2,6 +2,7 @@ package slack
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"encoding/json"
 	"errors"
@@ -203,10 +204,54 @@ func (s *ChannelSender) ServeMessageAction(w http.ResponseWriter, req *http.Requ
 		return
 	}
 	if alert.IsAlreadyAcknowledged(err) || alert.IsAlreadyClosed(err) {
-		// ignore errors from duplicate requests
+		// already in the requested state — confirm to the user so they know
+		// their click was received.
+		var verb string
+		if alert.IsAlreadyAcknowledged(err) {
+			verb = "already acknowledged"
+		} else {
+			verb = "already closed"
+		}
+		postActionFeedback(ctx, payload.ResponseURL, fmt.Sprintf(":information_source: This alert is %s.", verb))
 		return
 	}
 	if errutil.HTTPError(ctx, w, err) {
+		// Surface a visible error to the clicking user as well.
+		postActionFeedback(ctx, payload.ResponseURL, ":x: Could not process your action — please try again or contact an administrator.")
 		return
+	}
+
+	// Success: give the user immediate confirmation. The original message will
+	// also update once the engine processes the state change.
+	var verb string
+	switch res {
+	case notification.ResultAcknowledge:
+		verb = "acknowledged"
+	case notification.ResultResolve:
+		verb = "closed"
+	case notification.ResultEscalate:
+		verb = "escalated"
+	default:
+		verb = "updated"
+	}
+	postActionFeedback(ctx, payload.ResponseURL,
+		fmt.Sprintf(":white_check_mark: Alert %s by <@%s>. The message above will refresh shortly.", verb, payload.User.ID))
+}
+
+// postActionFeedback posts an ephemeral confirmation message back to the user
+// via the Slack response_url. This does NOT require a bot token (the
+// response_url is a single-use webhook), so it works even when interactive
+// credentials are partially misconfigured. Errors are logged and swallowed.
+func postActionFeedback(ctx context.Context, responseURL, text string) {
+	if responseURL == "" || text == "" {
+		return
+	}
+	err := slack.PostWebhookContext(ctx, responseURL, &slack.WebhookMessage{
+		ResponseType:    "ephemeral",
+		ReplaceOriginal: false,
+		Text:            text,
+	})
+	if err != nil {
+		log.Log(ctx, fmt.Errorf("slack: post action feedback: %w", err))
 	}
 }
